@@ -147,7 +147,9 @@ async function generatePartUrls(req, res) {
             req.user.userId;
 
         const {
-            uploadId
+            uploadId,
+            partNumbers,
+            partNumber
         } = req.body;
 
 
@@ -229,26 +231,37 @@ async function generatePartUrls(req, res) {
         );
 
 
+        let partsToGenerate = [];
+        if (Array.isArray(partNumbers) && partNumbers.length > 0) {
+            partsToGenerate = partNumbers.map(Number).filter(p => p >= 1 && p <= totalParts);
+        } else if (partNumber !== undefined && partNumber !== null && !isNaN(Number(partNumber))) {
+            const num = Number(partNumber);
+            if (num >= 1 && num <= totalParts) {
+                partsToGenerate = [num];
+            }
+        }
+
+        if (partsToGenerate.length === 0) {
+            for (let i = 1; i <= totalParts; i++) {
+                partsToGenerate.push(i);
+            }
+        }
+
         const partUrls = [];
 
-
-        for (
-            let partNumber = 1;
-            partNumber <= totalParts;
-            partNumber++
-        ) {
+        for (const pNum of partsToGenerate) {
 
             const url =
                 await generatePartUploadUrl(
                     key,
                     uploadId,
-                    partNumber
+                    pNum
                 );
 
 
             partUrls.push({
 
-                partNumber,
+                partNumber: pNum,
 
                 url
 

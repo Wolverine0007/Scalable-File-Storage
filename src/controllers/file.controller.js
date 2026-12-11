@@ -4,9 +4,11 @@ const redisClient = require("../config/redis");
 const db = require("../config/db");
 const {
     uploadFile,
+    generateUploadUrl,
     generateDownloadUrl,
     deleteFile,
-    abortMultipartUpload
+    abortMultipartUpload,
+    getFileMetadata
 } = require("../services/s3.service");
 
 const {
@@ -346,8 +348,144 @@ async function abortMultipartUploadController(req, res) {
 
 
 
+async function presignSingleUpload(req, res) {
+    try {
+        const userId = req.user.userId;
+        const { fileName, mimeType, fileSize } = req.body;
+
+        if (!fileName || typeof fileName !== "string" || !fileName.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "fileName is required"
+            });
+        }
+
+        const numericSize = Number(fileSize);
+        if (fileSize === undefined || fileSize === null || Number.isNaN(numericSize) || numericSize < 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid fileSize is required"
+            });
+        }
+
+        const resolvedMimeType =
+            typeof mimeType === "string" && mimeType.trim()
+                ? mimeType.trim()
+                : "application/octet-stream";
+
+        const uniqueName = `${crypto.randomUUID()}-${fileName.trim()}`;
+        const s3Key = `users/${userId}/${uniqueName}`;
+
+        const uploadUrl = await generateUploadUrl(s3Key, resolvedMimeType);
+
+        res.json({
+            success: true,
+            uploadUrl,
+            key: s3Key,
+            mimeType: resolvedMimeType
+        });
+    } catch (error) {
+        console.error("Presign upload error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Failed to generate presigned upload URL"
+        });
+    }
+}
+
+async function confirmSingleUpload(req, res) {
+    try {
+        const userId = req.user.userId;
+        const { key, fileName } = req.body;
+
+        if (!key || typeof key !== "string" || !fileName || typeof fileName !== "string" || !fileName.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "key and fileName are required"
+            });
+        }
+
+        // Prevent accessing or registering keys belonging to another user
+        if (!key.startsWith(`users/${userId}/`)) {
+            return res.status(403).json({
+                success: false,
+                message: "Unauthorized upload key"
+            });
+        }
+
+        // Verify the object actually exists in S3 and fetch authoritative size/content-type
+        let metadata;
+        try {
+            metadata = await getFileMetadata(key);
+        } catch (s3Err) {
+            if (s3Err?.$metadata?.httpStatusCode === 404 || s3Err?.name === "NotFound") {
+                return res.status(404).json({
+                    success: false,
+                    message: "Uploaded file not found in storage"
+                });
+            }
+            throw s3Err;
+        }
+
+        // Guard against duplicate confirmations for the same S3 key
+        const [existing] = await db.execute(
+            `SELECT id, file_name, file_size, mime_type, status, created_at
+             FROM files
+             WHERE user_id = ? AND s3_key = ?
+             LIMIT 1`,
+            [userId, key]
+        );
+
+        if (existing.length > 0) {
+            return res.status(200).json({
+                success: true,
+                message: "File upload already confirmed",
+                file: existing[0]
+            });
+        }
+
+        const resolvedMimeType = metadata.mimeType || "application/octet-stream";
+
+        const [result] = await db.execute(
+            `INSERT INTO files
+            (user_id, file_name, file_size, mime_type, s3_key, status)
+            VALUES (?, ?, ?, ?, ?, 'completed')`,
+            [
+                userId,
+                fileName.trim(),
+                metadata.fileSize,
+                resolvedMimeType,
+                key
+            ]
+        );
+
+        await deleteUserFilesCache(userId);
+
+        res.status(201).json({
+            success: true,
+            message: "File uploaded successfully",
+            file: {
+                id: result.insertId,
+                fileName: fileName.trim(),
+                size: metadata.fileSize,
+                mimeType: resolvedMimeType,
+                s3Key: key,
+                status: "completed"
+            }
+        });
+    } catch (error) {
+        console.error("Confirm upload error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Failed to confirm file upload"
+        });
+    }
+}
+
 module.exports = {
     uploadSingleFile,
+    presignSingleUpload,
+    confirmSingleUpload,
     getUserFiles,
     downloadFile,
     deleteUserFile,

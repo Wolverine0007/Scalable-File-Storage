@@ -7,6 +7,8 @@ const authenticateToken =
 
 const {
     uploadSingleFile,
+    presignSingleUpload,
+    confirmSingleUpload,
     getUserFiles,
     downloadFile,
     deleteUserFile
@@ -15,7 +17,21 @@ const {
 const router = express.Router();
 
 
-// Single file upload
+// Presigned URL for direct-to-S3 small file upload
+router.post(
+    "/presign",
+    authenticateToken,
+    presignSingleUpload
+);
+
+// Confirm direct-to-S3 small file upload
+router.post(
+    "/confirm",
+    authenticateToken,
+    confirmSingleUpload
+);
+
+// Single file upload (legacy server-proxied fallback)
 router.post(
     "/upload",
     authenticateToken,

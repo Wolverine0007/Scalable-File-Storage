@@ -36,6 +36,26 @@ async function uploadFile(fileBuffer, key, mimeType) {
 }
 
 
+async function generateUploadUrl(key, mimeType) {
+
+    const command = new PutObjectCommand({
+        Bucket: BUCKET,
+        Key: key,
+        ContentType: mimeType || "application/octet-stream"
+    });
+
+    const url = await getSignedUrl(
+        s3,
+        command,
+        {
+            expiresIn: 900
+        }
+    );
+
+    return url;
+}
+
+
 async function generateDownloadUrl(key, fileName) {
 
     const command = new GetObjectCommand({
@@ -160,6 +180,7 @@ async function abortMultipartUpload(key, uploadId) {
 
 module.exports = {
     uploadFile,
+    generateUploadUrl,
     generateDownloadUrl,
     deleteFile,
     initiateMultipartUpload,
